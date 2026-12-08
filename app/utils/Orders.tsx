@@ -114,12 +114,22 @@ function getOrderTag(flag?: "defentWeho" | "defentLA"): string {
   }
 }
 
-/** Units per order. Each order now takes 5 units out of inventory (client
- *  request; it used to be 1). Change it with ORDER_QUANTITY on the service. */
+/** SKU of the pack variant to order (the "G-ONE 5 Pack" variant). Override
+ *  with PACK_VARIANT_SKU on the service. */
+function getPackSku(): string {
+  return (process.env.PACK_VARIANT_SKU || "G-ONE-5PK").trim();
+}
+
+/** Units of the pack variant per order: 1 pack = 5 pieces. Change it with
+ *  ORDER_QUANTITY on the service. */
 function getOrderQuantity(): number {
   const n = parseInt(process.env.ORDER_QUANTITY || "", 10);
-  return Number.isFinite(n) && n > 0 ? n : 5;
+  return Number.isFinite(n) && n > 0 ? n : 1;
 }
+
+/** Used only when the product has no pack variant: order 5 of the first
+ *  variant instead, so the customer still gets 5 pieces (the old behaviour). */
+const FALLBACK_SINGLE_QUANTITY = 5;
 
 /** City must follow the flag, not be hardcoded to WeHo. */
 function getCity(flag?: "defentWeho" | "defentLA"): string {
@@ -273,15 +283,33 @@ export async function CreateOrderREST(args: CreateOrderRestArgs) {
       Number((id.match(/\/(\d+)$/) || [])[1] || id);
 
     let variantId: number | null = null;
+    let quantity = getOrderQuantity();
 
     if (/ProductVariant/i.test(productId)) {
+      // A variant was sent directly: use it as given.
       variantId = gidToNumeric(productId);
     } else {
       const { data } = await client.get<{
-        product: { variants: { id: number }[] };
+        product: { variants: { id: number; sku?: string | null }[] };
       }>(`/products/${gidToNumeric(productId)}.json`);
 
-      variantId = data?.product?.variants?.[0]?.id ?? null;
+      const variants = data?.product?.variants ?? [];
+      const packSku = getPackSku().toLowerCase();
+      const pack = variants.find(
+        (v) => (v.sku || "").trim().toLowerCase() === packSku,
+      );
+
+      if (pack) {
+        variantId = pack.id;
+      } else {
+        // No pack variant on this product: 5 of the single variant instead.
+        variantId = variants[0]?.id ?? null;
+        quantity = FALLBACK_SINGLE_QUANTITY;
+        console.warn(
+          `[CreateOrderREST] no variant with SKU "${getPackSku()}" on product ${productId}; ` +
+            `ordering ${quantity} of the first variant instead`,
+        );
+      }
     }
 
     if (!variantId) throw new Error("No variant found for productId");
@@ -311,7 +339,7 @@ export async function CreateOrderREST(args: CreateOrderRestArgs) {
       email,
       note: getOrderNote(flag, subscription, isRenewal),
       tags: orderTags,
-      line_items: [{ variant_id: variantId, quantity: getOrderQuantity() }],
+      line_items: [{ variant_id: variantId, quantity }],
       shipping_address: addr,
       billing_address: addr,
       customer: { first_name: firstName, last_name: lastName, email },
