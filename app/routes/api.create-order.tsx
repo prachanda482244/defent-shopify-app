@@ -104,6 +104,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     productId,
     subscription,
     flag,
+    // ++ Work in West Hollywood (WordPress) / carried on retries ++
+    eligibility,
+    workplaceAddress,
+    workplaceName,
+    city,
+    mailingCity,
     demographics: {
       age,
       gender,
@@ -148,6 +154,9 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       streetAddress2: db.streetAddress2 || "",
       postCode: db.postCode,
       mailingCity: db.mailingCity || "", // true USPS city (spec 4b)
+      eligibility: db.eligibility || "resident",
+      workplaceAddress: db.workplace?.matchedAddress || db.workplace?.address || "",
+      workplaceName: db.workplace?.name || "",
       email: db.email,
       productId: db.productId, // <- the subscribed product
       flag: db.source === "Defent La" ? "defentLA" : "defentWeho",
@@ -169,6 +178,10 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     streetAddress,
     streetAddress2: streetAddress2 || "",
     postCode,
+    mailingCity: mailingCity || "",
+    eligibility: eligibility || "resident",
+    workplaceAddress: workplaceAddress || "",
+    workplaceName: workplaceName || "",
     email,
     productId,
     subscription,
@@ -289,6 +302,11 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       wehoHearAboutUs,
       flag,
       isRenewal,
+      // ++ Work in West Hollywood: backend re-checks the workplace + 30-mile rule ++
+      eligibility,
+      workplaceAddress,
+      workplaceName,
+      city,
     },
     {
       /* Every request reaches the backend from this server's single IP, so

@@ -70,7 +70,13 @@ type CreateOrderRestArgs = {
   subscription?: string;
   /** true when the renewal cron sent this (a repeat order, not the first one) */
   isRenewal?: boolean;
+  /** ++ Work in West Hollywood ++ "resident" | "workplace" */
+  eligibility?: string;
+  workplaceAddress?: string;
+  workplaceName?: string;
 };
+
+const isWorkplaceOrder = (eligibility?: string) => eligibility === "workplace";
 
 /* Plan label for tags and the note, using the real stored value.
    Unknown/empty values get no label rather than a guessed one. */
@@ -91,16 +97,23 @@ function getPlanLabel(subscription?: string): { tag: string; text: string } | nu
   }
 }
 
-/* e.g. "Defent Weho · Monthly · Renewal" */
+/* e.g. "Defent Weho · Monthly · Renewal"
+   Workplace orders: "Defent Weho · One-time · Works in WeHo: 8300 Santa Monica Blvd (Acme Co)" */
 function getOrderNote(
   flag?: "defentWeho" | "defentLA",
   subscription?: string,
   isRenewal?: boolean,
+  workplace?: { eligibility?: string; address?: string; name?: string },
 ) {
   const site =
     flag === "defentWeho" ? "Defent Weho" : flag === "defentLA" ? "Defent LA" : "";
   const plan = getPlanLabel(subscription)?.text;
-  return [site, plan, isRenewal ? "Renewal" : ""].filter(Boolean).join(" · ");
+  const work = isWorkplaceOrder(workplace?.eligibility)
+    ? `Works in WeHo: ${workplace?.address || "?"}${workplace?.name ? ` (${workplace.name})` : ""}`
+    : "";
+  return [site, plan, isRenewal ? "Renewal" : "", work]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 function getOrderTag(flag?: "defentWeho" | "defentLA"): string {
@@ -151,10 +164,13 @@ function buildTags(
   extra?: string,
   subscription?: string,
   isRenewal?: boolean,
+  eligibility?: string,
 ): string {
   const parts: string[] = [];
   const site = getOrderTag(flag);
   if (site) parts.push(site);
+  // ++ Work in West Hollywood orders: searchable in Shopify admin ++
+  if (isWorkplaceOrder(eligibility)) parts.push("WEHO-WORKPLACE");
 
   // Plan tags: ONE-TIME / MONTHLY / QUARTERLY / RECURRING, plus RENEWAL on
   // repeat orders. None start with "dbid:" or "cycle:", so the duplicate
@@ -259,6 +275,9 @@ export async function CreateOrderREST(args: CreateOrderRestArgs) {
     tags, // ++ the idempotency tag from shopifyClient.ts ++
     subscription,
     isRenewal,
+    eligibility,
+    workplaceAddress,
+    workplaceName,
   } = args;
 
   if (!shop || !accessToken) throw new Error("shop and accessToken required");
@@ -332,12 +351,16 @@ export async function CreateOrderREST(args: CreateOrderRestArgs) {
       province_code: "CA",
     };
 
-    const orderTags = buildTags(flag, tags, subscription, isRenewal);
+    const orderTags = buildTags(flag, tags, subscription, isRenewal, eligibility);
     const metafields = buildMetafields(args);
 
     const orderBody: Record<string, unknown> = {
       email,
-      note: getOrderNote(flag, subscription, isRenewal),
+      note: getOrderNote(flag, subscription, isRenewal, {
+        eligibility,
+        address: workplaceAddress,
+        name: workplaceName,
+      }),
       tags: orderTags,
       line_items: [{ variant_id: variantId, quantity }],
       shipping_address: addr,
